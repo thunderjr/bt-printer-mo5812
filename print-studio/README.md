@@ -28,10 +28,35 @@ print-studio print --text "# Lista\n[ ] café\n---\nobrigado" --size 30
 echo "hello" | print-studio print -
 tail -f app.log | print-studio print - --follow       # stream: print lines as they arrive, Ctrl-C to finish
 print-studio print photo.jpg --dither atkinson --contrast 20 --preview out.png   # preview only
+print-studio lyrics song.lrc --audio song.mp3   # karaoke on paper: each line prints on time (SRT or LRC)
+print-studio lyrics examples/demo.srt --dry-run  # timing in the terminal only
+print-studio song                                # search a song, pick it, press Enter when it starts playing
 print-studio status | jobs | test-page | config
 print-studio render file.pdf -o preview.png        # local, no service
 ```
 From another machine: `PRINT_STUDIO_URL=https://<machine>.<tailnet>.ts.net:<port> print-studio print …`.
+
+### Lyrics player
+
+`print-studio lyrics FILE` prints timed lyrics from `.srt` (subtitles) or `.lrc` (`[mm:ss.xx]` lines, `[offset:]`, multiple stamps per line).
+It connects first, prints a title, then sends each line `--lead-ms` (default 250) early so the paper moves on the beat.
+`--audio` plays the song (afplay; ffplay or mpv when seeking with `--start 1:30`). `--offset-ms` shifts badly timed files.
+During instrumental gaps it keeps the Bluetooth link open. Ctrl-C stops the audio and feeds the paper.
+Text options: `--size` (30), `--align` (center), `--bold`, `--font`, `--printer-font`.
+
+### Lyrics tab (web UI)
+
+The web UI has a **Lyrics** tab: search (or drop an `.lrc`/`.srt`), pick, start the song anywhere and press **Start**
+(or type where it already is). Playback runs in the service, so the phone can sleep; the tab shows the current line,
+and ±0.5 s buttons fix the timing live.
+
+### Song search
+
+`print-studio song [QUERY]` searches time-synced lyrics on [LRCLIB](https://lrclib.net) (free, no key), shows the
+matches in an arrow-key menu (with durations, so you can pick the version you are playing), then waits for you to
+start the song and press Enter — or type where it is, e.g. `1:12`. Lines print in time; Ctrl-C stops.
+Audio is up to you (Spotify, a record, anything). Same options as `lyrics` (`--offset-ms`, `--lead-ms`, `--size`,
+`--dry-run`, …), plus `--list`, `--pick N`, `--now` (no Enter prompt) and `--save song.lrc`.
 
 ## API
 
@@ -47,6 +72,10 @@ From another machine: `PRINT_STUDIO_URL=https://<machine>.<tailnet>.ts.net:<port
 | POST | `/api/test-page` | Calibration page (borders + ruler) |
 | GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/preview.png` | History (last 100, persisted) |
 | POST | `/api/jobs/{id}/reprint` | |
+| GET | `/api/lyrics/search?q=` | Songs with synced lyrics from lrclib.net (`artist, track, album, duration_s, lrc`) |
+| POST | `/api/lyrics/play` | `{title, cues:[{at_ms,text}], start_ms, lead_ms, print_title, options}` — the **server** prints each line on time |
+| GET | `/api/lyrics/status[?full=1]` | `state` (idle/playing/finished/stopped), position, offset, current index (`full` adds the lines) |
+| POST | `/api/lyrics/nudge`, `/api/lyrics/stop` | `{delta_ms}` shifts timing (+ = later); stop feeds the paper |
 
 ```sh
 curl -F file=@photo.jpg -F dither=atkinson "https://<machine>.<tailnet>.ts.net:<port>/api/print?wait=1"
