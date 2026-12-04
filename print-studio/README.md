@@ -26,6 +26,7 @@ print-studio print photo.jpg                     # waits until printed
 print-studio print ticket.pdf --page 2 --boost
 print-studio print --text "# Lista\n[ ] café\n---\nobrigado" --size 30
 echo "hello" | print-studio print -
+tail -f app.log | print-studio print - --follow       # stream: print lines as they arrive, Ctrl-C to finish
 print-studio print photo.jpg --dither atkinson --contrast 20 --preview out.png   # preview only
 print-studio status | jobs | test-page | config
 print-studio render file.pdf -o preview.png        # local, no service
