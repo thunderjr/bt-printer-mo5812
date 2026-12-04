@@ -1,0 +1,16 @@
+# Linux (systemd --user). Pair the printer once:  bluetoothctl → scan on → pair <printer address> → trust …
+# cargo build --release -p print-studio && install -m755 target/release/print-studio ~/.local/bin/
+# cp scripts/print-studio.service ~/.config/systemd/user/ && systemctl --user enable --now print-studio
+# tailscale serve --bg --https=<port> http://127.0.0.1:<port>
+[Unit]
+Description=Print Studio (MO-5812 thermal printer service)
+After=bluetooth.target network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/print-studio serve
+Restart=always
+RestartSec=5
+Environment=RUST_LOG=info
+
+[Install]
+WantedBy=default.target
