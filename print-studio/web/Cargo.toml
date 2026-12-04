@@ -1,0 +1,21 @@
+[package]
+name = "print-studio-web"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+ps-api = { path = "../crates/api" }
+yew = { version = "0.23", features = ["csr"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["File", "FileList", "HtmlInputElement", "HtmlTextAreaElement", "FormData", "DragEvent", "DataTransfer", "Element", "DomRect", "PointerEvent", "MouseEvent", "KeyboardEvent", "Window", "Document", "HtmlElement", "EventTarget"] }
+gloo-net = { version = "0.6", default-features = false, features = ["http", "json"] }
+gloo-timers = { version = "0.3", features = ["futures"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
