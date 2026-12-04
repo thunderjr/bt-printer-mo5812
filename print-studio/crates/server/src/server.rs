@@ -35,8 +35,34 @@ struct App {
     printer: Printer,
     uploads: Mutex<HashMap<String, Upload>>,
     data_dir: PathBuf,
+    player: Mutex<Option<Playback>>,
+    play_seq: std::sync::atomic::AtomicU64,
 }
 type St = Arc<App>;
+
+/// Lyrics playback run by the server (so a sleeping phone or closed tab does not stop it).
+struct Playback {
+    id: u64,
+    title: String,
+    cues: Vec<ps_api::lyrics::Cue>,
+    t0: std::time::Instant,
+    start_ms: i64,
+    offset_ms: i64,
+    lead_ms: u64,
+    next: usize,
+    state: LyricsState,
+    opts: JobOptions,
+    ended_pos: Option<i64>,
+}
+impl Playback {
+    fn position(&self) -> i64 { self.ended_pos.unwrap_or_else(|| self.start_ms + self.t0.elapsed().as_millis() as i64) }
+    fn status(&self, full: bool) -> LyricsStatus {
+        let pos = self.position();
+        let index = self.cues.iter().rposition(|c| c.at_ms + self.offset_ms <= pos);
+        LyricsStatus { state: self.state, title: self.title.clone(), position_ms: pos, offset_ms: self.offset_ms, index,
+            printed: self.next, total: self.cues.len(), lines: full.then(|| self.cues.clone()) }
+    }
+}
 
 struct AppError(StatusCode, String);
 impl IntoResponse for AppError {
@@ -61,7 +87,7 @@ pub fn serve(a: ServeArgs) -> anyhow::Result<()> {
     log::info!("config {} · printer {:?} · data {}", path.display(), backend, data_dir.display());
     let (printer, worker) = Printer::new(backend, cfg.settings.clone(), history);
     std::thread::spawn(ps_core::text::warm_up);
-    let app = Arc::new(App { cfg: Mutex::new(cfg.clone()), printer, uploads: Mutex::new(HashMap::new()), data_dir });
+    let app = Arc::new(App { cfg: Mutex::new(cfg.clone()), printer, uploads: Mutex::new(HashMap::new()), data_dir, player: Mutex::new(None), play_seq: Default::default() });
     // HTTP on a background thread; the printer worker owns the main thread (IOBluetooth needs its run loop).
     let http = std::thread::Builder::new().name("http".into()).spawn(move || -> anyhow::Result<()> {
     let rt = tokio::runtime::Runtime::new()?;
@@ -82,6 +108,11 @@ pub fn serve(a: ServeArgs) -> anyhow::Result<()> {
             .route("/api/jobs/{id}", get(job))
             .route("/api/jobs/{id}/preview.png", get(job_preview))
             .route("/api/jobs/{id}/reprint", post(reprint))
+            .route("/api/lyrics/search", get(lyrics_search))
+            .route("/api/lyrics/play", post(lyrics_play))
+            .route("/api/lyrics/status", get(lyrics_status))
+            .route("/api/lyrics/nudge", post(lyrics_nudge))
+            .route("/api/lyrics/stop", post(lyrics_stop))
             .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
             .fallback(static_file)
             .with_state(app.clone());
@@ -401,4 +432,114 @@ async fn static_file(uri: axum::http::Uri) -> Response {
         }
         None => (StatusCode::NOT_FOUND, "not found").into_response(),
     }
+}
+
+// ---------------- lyrics playback ----------------
+
+#[derive(serde::Deserialize)]
+struct SearchQ { q: String }
+async fn lyrics_search(Query(q): Query<SearchQ>) -> R<Json<Vec<LyricHit>>> {
+    let q = q.q.trim().to_string();
+    if q.is_empty() { return Err(bad("empty search")); }
+    Ok(Json(blocking(move || crate::song::search_hits(&q)).await?))
+}
+
+#[derive(serde::Deserialize, Default)]
+struct FullQ { full: Option<String> }
+async fn lyrics_status(State(app): State<St>, Query(q): Query<FullQ>) -> Json<LyricsStatus> {
+    let full = q.full.is_some_and(|v| v != "0");
+    Json(app.player.lock().unwrap().as_ref().map(|p| p.status(full)).unwrap_or(LyricsStatus {
+        state: LyricsState::Idle, title: String::new(), position_ms: 0, offset_ms: 0, index: None, printed: 0, total: 0, lines: None }))
+}
+
+fn lyric_opts(base: &JobOptions, text: String, feed: u8) -> JobOptions {
+    JobOptions { kind: Kind::Text, text, feed_lines: feed, copies: 1, title: None, ..base.clone() }
+}
+
+async fn lyrics_play(State(app): State<St>, Json(req): Json<LyricsPlayRequest>) -> R<Json<LyricsStatus>> {
+    if req.cues.is_empty() { return Err(bad("no lyric lines")); }
+    let id = app.play_seq.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    let mut cues = req.cues.clone();
+    cues.sort_by_key(|c| c.at_ms);
+    let next = cues.iter().position(|c| c.at_ms >= req.start_ms).unwrap_or(cues.len());
+    let mut opts = req.options.clone();
+    opts.line_spacing = opts.line_spacing.min(1.3);
+    let pb = Playback { id, title: req.title.clone(), cues, t0: std::time::Instant::now(), start_ms: req.start_ms, offset_ms: 0,
+        lead_ms: req.lead_ms.min(3000), next, state: LyricsState::Playing, opts: opts.clone(), ended_pos: None };
+    let st = pb.status(true);
+    *app.player.lock().unwrap() = Some(pb);
+    log::info!("lyrics: playing {:?} from {} ms ({} lines)", req.title, req.start_ms, st.total);
+    if req.print_title && !req.title.trim().is_empty() {
+        let mut lines = req.title.lines();
+        let head = format!("♪ {} ♪", lines.next().unwrap_or(""));
+        let rest: Vec<&str> = lines.collect();
+        let mut o = lyric_opts(&opts, if rest.is_empty() { head } else { format!("{head}\n{}", rest.join("\n")) }, 1);
+        o.size = (o.size * 1.2).min(120.0); o.bold = true;
+        let app2 = app.clone();
+        tokio::spawn(async move { if let Err(e) = submit(&app2, &PreviewRequest { upload_id: None, options: o }).await { log::warn!("lyrics title: {}", e.1); } });
+    }
+    tokio::spawn(run_playback(app.clone(), id));
+    Ok(Json(st))
+}
+
+async fn run_playback(app: St, id: u64) {
+    enum Act { Line(JobOptions), Feed(JobOptions), Wait }
+    let mut last_contact = std::time::Instant::now();
+    loop {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        let act = {
+            let mut g = app.player.lock().unwrap();
+            let Some(p) = g.as_mut() else { return };
+            if p.id != id || p.state != LyricsState::Playing { return; }
+            let last_at = p.cues.last().map(|c| c.at_ms + p.offset_ms).unwrap_or(0);
+            if p.next >= p.cues.len() && p.position() < last_at + 2500 {
+                Act::Wait
+            } else if p.next >= p.cues.len() {
+                p.state = LyricsState::Finished;
+                p.ended_pos = Some(p.position());
+                Act::Feed(JobOptions { title: Some("lyrics end".into()), ..lyric_opts(&p.opts, "\n".into(), 4) })
+            } else {
+                let c = &p.cues[p.next];
+                if p.position() >= c.at_ms + p.offset_ms - p.lead_ms as i64 {
+                    p.next += 1;
+                    Act::Line(lyric_opts(&p.opts, c.text.clone(), 0))
+                } else { Act::Wait }
+            }
+        };
+        match act {
+            Act::Line(o) => {
+                if let Err(e) = submit(&app, &PreviewRequest { upload_id: None, options: o }).await { log::warn!("lyrics line: {}", e.1); }
+                last_contact = std::time::Instant::now();
+            }
+            Act::Feed(o) => { let _ = submit(&app, &PreviewRequest { upload_id: None, options: o }).await; log::info!("lyrics: finished"); return; }
+            Act::Wait => {
+                // Keep the Bluetooth link open through instrumental gaps (it closes after idle_secs).
+                if last_contact.elapsed() > Duration::from_secs(20) {
+                    last_contact = std::time::Instant::now();
+                    let p = app.printer.clone();
+                    tokio::task::spawn_blocking(move || p.status(true, Duration::from_secs(15)));
+                }
+            }
+        }
+    }
+}
+
+async fn lyrics_nudge(State(app): State<St>, Json(n): Json<Nudge>) -> R<Json<LyricsStatus>> {
+    let mut g = app.player.lock().unwrap();
+    let p = g.as_mut().ok_or_else(|| bad("nothing is playing"))?;
+    p.offset_ms = (p.offset_ms + n.delta_ms).clamp(-30_000, 30_000);
+    Ok(Json(p.status(false)))
+}
+
+async fn lyrics_stop(State(app): State<St>) -> R<Json<LyricsStatus>> {
+    let (st, feed) = {
+        let mut g = app.player.lock().unwrap();
+        let p = g.as_mut().ok_or_else(|| bad("nothing is playing"))?;
+        let was = p.state == LyricsState::Playing;
+        if was { p.ended_pos = Some(p.position()); p.state = LyricsState::Stopped; }
+        (p.status(false), was.then(|| JobOptions { title: Some("lyrics end".into()), ..lyric_opts(&p.opts, "\n".into(), 4) }))
+    };
+    if let Some(o) = feed { let _ = submit(&app, &PreviewRequest { upload_id: None, options: o }).await; }
+    log::info!("lyrics: stopped");
+    Ok(Json(st))
 }
