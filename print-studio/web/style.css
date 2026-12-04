@@ -46,7 +46,7 @@ small { font-size: 11px; color: var(--sec); }
 .app-t b { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .app-t small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tabs { gap: 4px; padding: 6px; height: 52px; }
-.tab { height: 40px; width: 118px; border-radius: 20px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; font-size: 14px; font-weight: 500; color: var(--sec); transition: background .2s, box-shadow .2s; }
+.tab { height: 40px; width: 108px; border-radius: 20px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; font-size: 14px; font-weight: 500; color: var(--sec); transition: background .2s, box-shadow .2s; }
 .tab.on { background: #fff; color: var(--ink); font-weight: 600; box-shadow: 0 2px 8px rgba(0,0,0,.1); }
 .tab.on .ic { color: var(--blue); }
 .printer-pill { justify-self: end; gap: 10px; padding: 6px 8px 6px 18px; height: 52px; min-width: 300px; max-width: 420px; }
@@ -144,6 +144,30 @@ small { font-size: 11px; color: var(--sec); }
 .thumb:hover .reprint { opacity: 1; }
 .reprint .ic { width: 14px; height: 14px; }
 
+.lyrics { gap: 16px; }
+.search { gap: 10px; padding: 6px 6px 6px 16px; height: 52px; }
+.search input { flex: 1; border: 0; outline: 0; background: transparent; font-size: 15px; min-width: 0; }
+.hits { display: flex; flex-direction: column; gap: 8px; max-height: 300px; overflow: auto; padding: 2px; }
+.hit { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 14px; text-align: left; transition: background .15s; }
+.hit:hover { background: rgba(255,255,255,.85); } .hit.on { box-shadow: 0 0 0 2px var(--blue); }
+.player { padding: 16px; display: flex; flex-direction: column; gap: 12px; background: rgba(255,255,255,.75); box-shadow: 0 12px 32px rgba(0,0,0,.08); border-radius: 18px; }
+.player-h { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.player-h b { font-size: 16px; } .clock { font-size: 22px; font-weight: 600; }
+.player-ctl { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.player-ctl .at { width: 72px; text-align: center; margin-left: 6px; }
+.play-btn, .stop-btn { margin-left: auto; height: 44px; padding: 0 22px; border-radius: 22px; color: #fff; font-weight: 600; font-size: 15px; display: inline-flex; align-items: center; gap: 8px; }
+.play-btn { background: var(--green); box-shadow: 0 6px 16px rgba(40,200,64,.35); }
+.stop-btn { background: var(--red); box-shadow: 0 6px 16px rgba(255,69,58,.3); }
+.play-btn .ic, .stop-btn .ic { fill: currentColor; }
+.jtag-s { font-size: 11px; padding: 3px 8px; border-radius: 8px; background: var(--fill); color: var(--sec); text-transform: uppercase; letter-spacing: .04em; font-weight: 600; }
+.jtag-s.playing { background: rgba(40,200,64,.15); color: #1a8f2e; }
+.lyr-lines { position: relative; max-height: 46vh; overflow: auto; display: flex; flex-direction: column; gap: 2px; padding: 4px 0; mask-image: linear-gradient(transparent, #000 8%, #000 92%, transparent); }
+.lyr { display: flex; gap: 12px; padding: 6px 10px; border-radius: 10px; font-size: 16px; transition: background .2s, color .2s, transform .2s; }
+.lyr .t { color: var(--ter); font-size: 11px; padding-top: 4px; min-width: 52px; }
+.lyr.past { color: var(--ter); }
+.lyr.cur { background: rgba(10,132,255,.12); color: var(--ink); font-weight: 600; font-size: 19px; }
+.lyr-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: end; }
+
 /* ---- paper preview ---- */
 .paper-col { grid-row: 2; display: flex; flex-direction: column; gap: 14px; padding-bottom: 110px; }
 .ruler { position: relative; height: 26px; width: var(--paper-w); }
@@ -190,6 +214,6 @@ small { font-size: 11px; color: var(--sec); }
   .print { max-width: 100%; }
   .ruler { display: none; }
   .printbar { left: 12px; right: 12px; bottom: 12px; width: auto; }
-  .tab { width: 96px; }
+  .tab { width: 80px; font-size: 13px; gap: 5px; }
   .tpl-grid { grid-template-columns: repeat(2, 1fr); }
 }

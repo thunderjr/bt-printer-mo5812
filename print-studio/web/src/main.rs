@@ -1,4 +1,5 @@
 mod api;
+mod lyrics;
 mod stage;
 mod ui;
 
@@ -11,7 +12,7 @@ use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Tab { Image, Text, File }
+enum Tab { Image, Text, File, Lyrics }
 
 fn image_defaults() -> JobOptions { JobOptions { kind: Kind::Image, auto_trim: false, dither: Some(Dither::FloydSteinberg), ..Default::default() } }
 fn text_defaults() -> JobOptions {
@@ -30,6 +31,7 @@ fn App() -> Html {
     let img_opts = use_state(image_defaults);
     let txt_opts = use_state(text_defaults);
     let file_opts = use_state(file_defaults);
+    let lyr_opts = use_state(|| JobOptions { kind: Kind::Text, size: 30.0, align: Align::Center, line_spacing: 1.15, margin: 4, feed_lines: 0, ..Default::default() });
     let img_up = use_state(|| None::<UploadInfo>);
     let file_up = use_state(|| None::<UploadInfo>);
     let preview_all = use_state(|| None::<(u8, PreviewResponse)>);
@@ -49,9 +51,10 @@ fn App() -> Html {
         Tab::Image => ((*img_opts).clone(), { let s = img_opts.clone(); Callback::from(move |o| s.set(o)) }),
         Tab::Text => ((*txt_opts).clone(), { let s = txt_opts.clone(); Callback::from(move |o| s.set(o)) }),
         Tab::File => ((*file_opts).clone(), { let s = file_opts.clone(); Callback::from(move |o| s.set(o)) }),
+        Tab::Lyrics => ((*lyr_opts).clone(), { let s = lyr_opts.clone(); Callback::from(move |o| s.set(o)) }),
     };
     let preview: Option<PreviewResponse> = preview_all.as_ref().filter(|(k, _)| *k == *tab as u8).map(|(_, p)| p.clone());
-    let upload: Option<UploadInfo> = match *tab { Tab::Image => (*img_up).clone(), Tab::File => (*file_up).clone(), Tab::Text => None };
+    let upload: Option<UploadInfo> = match *tab { Tab::Image => (*img_up).clone(), Tab::File => (*file_up).clone(), Tab::Text | Tab::Lyrics => None };
 
     let notify = { let toast = toast.clone(); Callback::from(move |(m, err): (String, bool)| {
         toast.set(Some((m, err)));
@@ -85,7 +88,7 @@ fn App() -> Html {
         let (preview, preview_err, loading, seq) = (preview_all.clone(), preview_err.clone(), loading.clone(), seq.clone());
         let tkey = *tab as u8;
         let upload_id = upload.as_ref().map(|u| u.id.clone());
-        let has_src = match *tab { Tab::Text => !opts.text.trim().is_empty(), _ => upload_id.is_some() };
+        let has_src = match *tab { Tab::Text | Tab::Lyrics => !opts.text.trim().is_empty(), _ => upload_id.is_some() };
         use_effect_with((*tab, opts.clone(), upload_id, settings.x_offset), move |(_, o, uid, _)| {
             let timeout = if has_src {
                 let req = PreviewRequest { upload_id: uid.clone(), options: o.clone() };
@@ -194,6 +197,7 @@ fn App() -> Html {
                     <button class={classes!("tab", (*tab == Tab::Image).then_some("on"))} onclick={set_tab(Tab::Image)}>{icon("image")}{"Image"}</button>
                     <button class={classes!("tab", (*tab == Tab::Text).then_some("on"))} onclick={set_tab(Tab::Text)}>{icon("type")}{"Text"}</button>
                     <button class={classes!("tab", (*tab == Tab::File).then_some("on"))} onclick={set_tab(Tab::File)}>{icon("file")}{"File"}</button>
+                    <button class={classes!("tab", (*tab == Tab::Lyrics).then_some("on"))} onclick={set_tab(Tab::Lyrics)}>{icon("music")}{"Lyrics"}</button>
                 </nav>
                 <div class="glass pill printer-pill">
                     <span class={classes!("dot", dot)} />
@@ -209,10 +213,12 @@ fn App() -> Html {
         Tab::Image => image_inspector(&opts, &set_opts, upload.as_ref(), on_file.clone()),
         Tab::Text => text_inspector(&opts, &set_opts, &fonts, preview.as_ref()),
         Tab::File => file_inspector(&opts, &set_opts, upload.as_ref(), on_file.clone()),
+        Tab::Lyrics => lyrics_inspector(&opts, &set_opts, &fonts),
     };
 
     let stage = match (*tab, upload.clone()) {
         (Tab::Text, _) => html! { <TextEditor opts={opts.clone()} set={set_opts.clone()} /> },
+        (Tab::Lyrics, _) => html! { <lyrics::LyricsStage opts={opts.clone()} set={set_opts.clone()} notify={notify.clone()} /> },
         (t, None) => html! {
             <DropZone on_file={on_file.clone()} accept={if t == Tab::Image { "image/*" } else { "" }}
                 title={if t == Tab::Image { "Drop an image, or click to choose" } else { "Drop a file, or click to choose" }}
@@ -343,7 +349,7 @@ fn App() -> Html {
             <aside class="glass inspector">{inspector}</aside>
             <main class="center">{stage}{recent}</main>
             {paper}
-            {printbar}
+            { if *tab == Tab::Lyrics { html!{} } else { printbar } }
             { if let Some((m, err)) = &*toast { html!{ <div class={classes!("toast", "glass", err.then_some("err"))}>{m.clone()}</div> } } else { html!{} } }
         </div>
     }
@@ -445,6 +451,23 @@ fn text_inspector(o: &JobOptions, set: &Callback<JobOptions>, fonts: &[String], 
             else { {note(if rendered { "info" } else { "warn" }, &format!("Not in CP1252: {} — fine in Rendered mode, printed as '?' in Printer font.", enc_bad.chars().take(12).collect::<String>()))} }
         })}
         { if let Some(p) = p { html!{ <div class="dim small">{format!("{} × {} dots", p.width, p.height)}</div> } } else { html!{} } }
+    </> }
+}
+
+fn lyrics_inspector(o: &JobOptions, set: &Callback<JobOptions>, fonts: &[String]) -> Html {
+    let font_in = upd(o, set, |o, e: Event| o.font = e.target_unchecked_into::<web_sys::HtmlInputElement>().value());
+    html! { <>
+        {section("Lyrics", html!{}, note("info", "Search a song (or drop an .lrc/.srt), start it anywhere, press Start. The service prints each line on time — your phone can sleep."))}
+        {section("Text", html!{}, html!{ <>
+            {seg(&[(TextMode::Rendered, "Rendered"), (TextMode::PrinterFont, "Printer font")], &o.text_mode, upd(o, set, |o, v| o.text_mode = v))}
+            { if o.text_mode == TextMode::Rendered { html!{ <>
+                <input class="input" list="fonts" value={o.font.clone()} onchange={font_in} placeholder="sans-serif" />
+                <datalist id="fonts">{ for fonts.iter().map(|f| html!{ <option value={f.clone()} /> }) }</datalist>
+            </> } } else { html!{} } }
+            {slider("Size", o.size, 14.0, 80.0, 1.0, format!("{:.0} dots · {:.1} mm", o.size, o.size / 8.0), upd(o, set, |o, v| o.size = v))}
+            {seg(&[(Align::Left, "Left"), (Align::Center, "Center"), (Align::Right, "Right")], &o.align, upd(o, set, |o, v| o.align = v))}
+            {toggle("Bold", "", o.bold, upd(o, set, |o, v| o.bold = v))}
+        </> })}
     </> }
 }
 
