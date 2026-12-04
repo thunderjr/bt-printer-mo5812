@@ -106,7 +106,15 @@ fn draw(o: &JobOptions, items: &[Block], fam: &str) -> Bitmap {
 }
 
 pub fn render(o: &JobOptions, x_offset: i32) -> anyhow::Result<Rendered> {
-    if o.text.trim().is_empty() { anyhow::bail!("nothing to print: text is empty"); }
+    if o.text.trim().is_empty() {
+        // Blank text with a feed: just advance the paper (used by `print - --follow` at the end).
+        if o.feed_lines > 0 && !o.text.is_empty() {
+            let mut payload = escpos::INIT.to_vec();
+            payload.extend_from_slice(&escpos::feed_cmd(o.feed_lines));
+            return Ok(Rendered { bitmap: Bitmap::new(PRINT_WIDTH, 1), payload, warnings: vec![] });
+        }
+        anyhow::bail!("nothing to print: text is empty");
+    }
     let mut warnings = Vec::new();
     match o.text_mode {
         TextMode::Rendered => {
