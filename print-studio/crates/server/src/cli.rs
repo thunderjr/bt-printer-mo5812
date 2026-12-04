@@ -68,6 +68,12 @@ pub struct PrintArgs {
     /// Return as soon as the job is queued.
     #[arg(long)]
     pub no_wait: bool,
+    /// Stream stdin: print lines as they arrive (use with `-`). Ctrl-C prints what is left and stops.
+    #[arg(short = 'f', long)]
+    pub follow: bool,
+    /// With --follow: send a batch after this many ms without new lines.
+    #[arg(long, default_value_t = 400)]
+    pub flush_ms: u64,
     /// Only render the preview to this PNG; do not print.
     #[arg(long)]
     pub preview: Option<String>,
@@ -145,6 +151,7 @@ fn input(a: &PrintArgs) -> Result<(Option<(String, Vec<u8>)>, Option<String>)> {
 }
 
 pub fn print(a: PrintArgs) -> Result<()> {
+    if a.follow { return follow(a); }
     let url = base(&a.client);
     let (file, text) = input(&a)?;
     let mut opts = options(&a);
@@ -224,5 +231,64 @@ pub fn render(a: RenderArgs) -> Result<()> {
     std::fs::write(&a.out, r.bitmap.to_png()?)?;
     println!("{}: {}×{} dots, {} bytes ESC/POS{}", a.out, r.bitmap.width, r.bitmap.height, r.payload.len(),
              if r.warnings.is_empty() { String::new() } else { format!("\n  ! {}", r.warnings.join("\n  ! ")) });
+    Ok(())
+}
+
+/// `print - --follow`: print stdin line by line as it arrives, with no paper feed between batches.
+fn follow(a: PrintArgs) -> Result<()> {
+    use std::io::BufRead;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{mpsc, Arc};
+    use std::time::Duration;
+    if a.text.is_some() || a.file.as_deref().is_some_and(|f| f != "-") || a.preview.is_some() {
+        bail!("--follow streams stdin: use `print-studio print - --follow`");
+    }
+    let url = base(&a.client);
+    let c = http();
+    let mut opts = options(&a);
+    opts["kind"] = "text".into();
+    let feed_end = a.feed.unwrap_or(3);
+    let (tx, rx) = mpsc::channel::<Option<String>>();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            match line { Ok(l) => if tx.send(Some(l)).is_err() { return }, Err(_) => break }
+        }
+        let _ = tx.send(None);
+    });
+    // Ctrl-C ends the stream gracefully: whatever is buffered still prints, then the paper feeds.
+    let stop = Arc::new(AtomicBool::new(false));
+    { let stop = stop.clone(); ctrlc::set_handler(move || stop.store(true, Ordering::SeqCst))?; }
+    let send = |text: String, feed: u8| -> Result<JobInfo> {
+        let mut o = opts.clone();
+        o["feed_lines"] = feed.into();
+        let form = reqwest::blocking::multipart::Form::new().text("options", o.to_string()).text("text", text);
+        let job: JobInfo = check(c.post(format!("{url}/api/print?wait=1")).multipart(form).send()?)?.json()?;
+        if job.state == JobState::Failed { bail!("printing stopped: {}", job.error.unwrap_or_default()); }
+        Ok(job)
+    };
+    eprintln!("streaming to {url} — Ctrl-C to finish");
+    let (mut batch, mut total, mut eof) = (Vec::<String>::new(), 0usize, false);
+    while !eof {
+        match rx.recv_timeout(Duration::from_millis(a.flush_ms.max(50))) {
+            Ok(Some(l)) => { batch.push(l); if batch.len() < 32 && !stop.load(Ordering::SeqCst) { continue; } }
+            Ok(None) | Err(mpsc::RecvTimeoutError::Disconnected) => eof = true,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if stop.load(Ordering::SeqCst) {
+            eof = true;
+            while let Ok(Some(l)) = rx.try_recv() { batch.push(l); }
+        }
+        if !batch.is_empty() {
+            // Empty lines alone would be dropped by the renderer; keep them as spacing.
+            let text = batch.iter().map(|l| if l.trim().is_empty() { " " } else { l.as_str() }).collect::<Vec<_>>().join("\n");
+            let j = send(text, if eof { feed_end } else { 0 })?;
+            total += batch.len();
+            if a.client.json { println!("{}", serde_json::to_string(&j)?); } else { eprintln!("#{:<4} {} line(s), {} total", j.id, batch.len(), total); }
+            batch.clear();
+        } else if eof && total > 0 && feed_end > 0 {
+            send("\n".into(), feed_end)?;
+        }
+    }
+    eprintln!("done: {total} line(s) printed");
     Ok(())
 }
