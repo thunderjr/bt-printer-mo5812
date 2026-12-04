@@ -90,15 +90,15 @@ pub struct RenderArgs {
     pub out: String,
 }
 
-fn base(c: &ClientArgs) -> String {
+pub fn base(c: &ClientArgs) -> String {
     c.server.clone().unwrap_or_else(|| Config::load().map(|(_, c)| c.local_url()).unwrap_or_else(|_| "http://127.0.0.1:8765".into())).trim_end_matches('/').to_string()
 }
 
-fn http() -> reqwest::blocking::Client {
+pub fn http() -> reqwest::blocking::Client {
     reqwest::blocking::Client::builder().timeout(std::time::Duration::from_secs(180)).build().unwrap()
 }
 
-fn check(r: reqwest::blocking::Response) -> Result<reqwest::blocking::Response> {
+pub fn check(r: reqwest::blocking::Response) -> Result<reqwest::blocking::Response> {
     if r.status().is_success() { return Ok(r); }
     let st = r.status();
     let body = r.text().unwrap_or_default();
