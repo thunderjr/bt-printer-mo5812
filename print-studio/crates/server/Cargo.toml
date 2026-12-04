@@ -1,0 +1,29 @@
+[package]
+name = "print-studio"
+version.workspace = true
+edition.workspace = true
+description = "Print service for the MO-5812 Bluetooth thermal printer: web UI, HTTP API and CLI"
+
+[[bin]]
+name = "print-studio"
+path = "src/main.rs"
+
+[dependencies]
+ps-api = { path = "../api" }
+ps-core = { path = "../core" }
+ps-printer = { path = "../printer" }
+anyhow = "1"
+axum = { version = "0.8", features = ["multipart"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time", "net"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4", features = ["derive", "env"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "multipart", "rustls-tls"] }
+rust-embed = "8"
+mime_guess = "2"
+log = "0.4"
+env_logger = "0.11"
+toml = "0.8"
+dirs = "6"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+base64 = "0.22"
