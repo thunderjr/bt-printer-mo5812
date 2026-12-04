@@ -1,6 +1,8 @@
 //! Types shared by the server, the CLI and the Yew web UI.
 use serde::{Deserialize, Serialize};
 
+pub mod lyrics;
+
 /// Printable width of the MO-5812 (58 mm paper, 48 mm printable).
 pub const PRINT_WIDTH: u32 = 384;
 /// Measured physical speed, rows (dots) per second.
@@ -217,3 +219,53 @@ pub struct ServerInfo {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ApiError { pub error: String }
+
+// ---------------- lyrics playback (web UI) ----------------
+
+/// A song with synced lyrics found on lrclib.net.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LyricHit {
+    pub artist: String,
+    pub track: String,
+    pub album: Option<String>,
+    pub duration_s: Option<f64>,
+    /// LRC text with [mm:ss.xx] stamps.
+    pub lrc: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LyricsPlayRequest {
+    pub title: String,
+    pub cues: Vec<lyrics::Cue>,
+    /// Song position when playback starts (the user pressed Start at this point of the song).
+    pub start_ms: i64,
+    /// Send each line this many ms early (print latency).
+    pub lead_ms: u64,
+    pub print_title: bool,
+    /// Text style (size, font, align, bold, printer font). `text` is ignored.
+    pub options: JobOptions,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LyricsState { Idle, Playing, Finished, Stopped }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LyricsStatus {
+    pub state: LyricsState,
+    pub title: String,
+    /// Current song position.
+    pub position_ms: i64,
+    /// Timing correction applied to every line (+ = later).
+    pub offset_ms: i64,
+    /// Index of the line being shown/printed (last one due), if any.
+    pub index: Option<usize>,
+    /// Lines already sent to the printer.
+    pub printed: usize,
+    pub total: usize,
+    /// Present with `?full=1`.
+    pub lines: Option<Vec<lyrics::Cue>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Nudge { pub delta_ms: i64 }
